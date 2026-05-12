@@ -1,7 +1,8 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import Header from './components/Header'
 import Showcase from './components/Showcase'
-import Configurator from './components/Configurator'
+import AuthModal from './components/AuthModal'
+import ConfiguratorV2 from './components/ConfiguratorV2'
 import Checkout from './components/Checkout'
 import Footer from './components/Footer'
 import FloatingWhatsApp from './components/FloatingWhatsApp'
@@ -9,13 +10,32 @@ import FloatingWhatsApp from './components/FloatingWhatsApp'
 export default function App() {
   const [currentPage, setCurrentPage] = useState('showcase')
   const [selectedAutomation, setSelectedAutomation] = useState(null)
+  const [showAuthModal, setShowAuthModal] = useState(false)
+  const [user, setUser] = useState(null)
+
+  useEffect(() => {
+    const savedUser = localStorage.getItem('user')
+    if (savedUser) {
+      try {
+        setUser(JSON.parse(savedUser))
+      } catch (e) {
+        console.error("Erro ao carregar usuário:", e)
+      }
+    }
+  }, [])
+
+  // Estado inicial atualizado com os novos campos do ConfiguratorV2
   const [config, setConfig] = useState({
     type: 'pessoal',
     complexity: 'rapido',
     os: 'linux',
     language: 'python',
     database: false,
-    email: ''
+    email: '',
+    ai_feature: 'nenhuma',
+    security_level: 'basico',
+    external_apis: false,
+    has_login: false
   })
 
   const handleSelectAutomation = (automation, type) => {
@@ -46,7 +66,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-purple-950 to-slate-900 text-white overflow-hidden">
+    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-purple-950 to-slate-900 text-white overflow-x-hidden">
       {/* Background decorative elements */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-20 left-10 w-72 h-72 bg-purple-600/20 rounded-full blur-3xl"></div>
@@ -66,7 +86,7 @@ export default function App() {
           )}
           
           {currentPage === 'configurator' && selectedAutomation && (
-            <Configurator
+            <ConfiguratorV2
               automation={selectedAutomation}
               config={config}
               onConfigChange={handleConfigChange}
@@ -85,6 +105,18 @@ export default function App() {
 
         <Footer />
         <FloatingWhatsApp email={config.email} />
+
+        {/* Modal de Autenticação condicional (opcional, dependendo da sua lógica de Header) */}
+        {showAuthModal && (
+          <AuthModal 
+            onClose={() => setShowAuthModal(false)} 
+            onAuthSuccess={(userData) => {
+              setUser(userData)
+              localStorage.setItem('user', JSON.stringify(userData))
+              setShowAuthModal(false)
+            }}
+          />
+        )}
       </div>
     </div>
   )
