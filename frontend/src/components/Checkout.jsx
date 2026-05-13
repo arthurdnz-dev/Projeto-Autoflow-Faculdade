@@ -45,10 +45,12 @@ export default function Checkout({ config, onBack }) {
 
       const data = await response.json()
 
-      if (data.success && data.init_point) {
+      // A MÁGICA ESTÁ AQUI: Removemos o data.success
+      if (data.init_point) {
         // Redirect to Mercado Pago
         window.location.href = data.init_point
       } else {
+        console.error("Faltou o init_point:", data)
         setError('Erro ao processar pagamento. Tente novamente.')
       }
     } catch (err) {
