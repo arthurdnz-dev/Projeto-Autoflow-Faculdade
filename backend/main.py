@@ -1,331 +1,153 @@
 from fastapi import FastAPI, HTTPException, Depends, status
-
+from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
-
 from fastapi.responses import JSONResponse
-
 from pydantic import BaseModel, EmailStr
-
 from sqlalchemy import create_engine, Column, String, Float, Boolean, DateTime, Integer
-
 from sqlalchemy.ext.declarative import declarative_base
-
 from sqlalchemy.orm import sessionmaker, Session
-
 from datetime import datetime, timedelta
-
 from passlib.context import CryptContext
-
 from jose import JWTError, jwt
-
 import mercadopago
-
 import os
-
 from dotenv import load_dotenv
-
-
+from fastapi.security import OAuth2PasswordBearer
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
 load_dotenv()
-
-
-
 app = FastAPI()
-
-
-
-# Configure o SDK com seu Access Token
 
 sdk = mercadopago.SDK("TEST-2383745520285943-041408-2e7ffbcedbc51d6b5d19a96d2e65d2ca-3334965683")
 
-
-
 class PaymentConfig(BaseModel):
-
     title: str
-
     price: float
-
     email: str
 
-
-
 @app.post("/create-preference")
-
 async def create_preference(payment_data: PaymentConfig):
-
     try:
-
-        # Dados da preferência
-
         preference_data = {
-
             "items": [
-
                 {
-
                     "title": payment_data.title,
-
                     "quantity": 1,
-
                     "unit_price": float(payment_data.price),
-
                     "currency_id": "BRL"
-
                 }
-
             ],
-
             "payer": {
-
                 "email": payment_data.email
-
             },
-
-            # Para onde o usuário volta após pagar
-
             "back_urls": {
-
                 "success": "http://localhost:5173/success",
-
                 "failure": "http://localhost:5173/failure",
-
                 "pending": "http://localhost:5173/pending"
-
             },
-
             "auto_return": "approved",
-
         }
-
-
-
         preference_response = sdk.preference().create(preference_data)
-
         preference = preference_response["response"]
-
-
-
-        # Retornamos o ID e o link de pagamento (init_point)
-
         return {
-
             "id": preference["id"],
-
             "init_point": preference["init_point"] # Link para redirecionar
-
         }
-
-
-
     except Exception as e:
-
         print(f"Erro ao criar preferência: {str(e)}")
-
         raise HTTPException(status_code=500, detail="Erro interno ao processar pagamento")
 
+import os
+from urllib.parse import quote_plus
 
+_password = quote_plus(os.getenv('DB_PASSWORD', ''))
 
-# ==================== DATABASE SETUP ====================
-
-
-
-DATABASE_URL = "sqlite:///./autoflow.db"
-
-# Para PostgreSQL, use: DATABASE_URL = "postgresql://user:password@localhost/autoflowdb"
-
-
-
-engine = create_engine(
-
-    DATABASE_URL,
-
-    connect_args={"check_same_thread": False} if "sqlite" in DATABASE_URL else {}
-
+DATABASE_URL = (
+    f"mysql+pymysql://{os.getenv('DB_USER')}:{_password}"
+    f"@{os.getenv('DB_HOST')}:{os.getenv('DB_PORT')}/{os.getenv('DB_NAME')}"
 )
 
+engine = create_engine(DATABASE_URL)
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
 Base = declarative_base()
-
-
-
-# ==================== DATABASE MODELS ====================
-
-
-
 class UserDB(Base):
-
     __tablename__ = "users"
-
-   
-
     id = Column(Integer, primary_key=True, index=True)
-
     email = Column(String, unique=True, index=True)
-
     password_hash = Column(String)
-
     name = Column(String)
-
+    role = Column(String, default="cliente")
     created_at = Column(DateTime, default=datetime.utcnow)
-
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-
-
 class AutomationDB(Base):
-
     __tablename__ = "automations"
-
-   
-
     id = Column(Integer, primary_key=True, index=True)
-
     user_id = Column(Integer)
-
     title = Column(String)
-
-    automation_type = Column(String)  # pessoal/empresarial
-
-    complexity = Column(String)  # rapido/complexo
-
-    os = Column(String)  # linux/windows
-
-    language = Column(String)  # python/node/go/rust/java
-
-    external_apis = Column(Boolean)  # tem APIs externas
-
-    ai_feature = Column(String)  # none/basic/advanced/ml
-
-    security_level = Column(String)  # basic/intermediate/advanced
-
-    has_login = Column(Boolean)  # tem sistema de login
-
+    automation_type = Column(String) 
+    complexity = Column(String) 
+    os = Column(String)
+    language = Column(String) 
+    external_apis = Column(Boolean) 
+    ai_feature = Column(String) 
+    security_level = Column(String)
+    has_login = Column(Boolean)
     database = Column(Boolean)
-
     price = Column(Float)
-
-    preference_id = Column(String)  # Mercado Pago
-
-    status = Column(String, default="pending")  # pending/completed/failed
-
+    preference_id = Column(String)
+    status = Column(String, default="pending")
     created_at = Column(DateTime, default=datetime.utcnow)
-
-
 
 class SubscriptionDB(Base):
-
     __tablename__ = "subscriptions"
-
-   
-
     id = Column(Integer, primary_key=True, index=True)
-
     user_id = Column(Integer)
-
     automation_id = Column(Integer)
-
-    status = Column(String)  # active/inactive/expired
-
+    status = Column(String) 
     payment_id = Column(String)
-
     created_at = Column(DateTime, default=datetime.utcnow)
-
     expires_at = Column(DateTime)
-
-
-
-# Criar tabelas
 
 Base.metadata.create_all(bind=engine)
 
-
-
-# ==================== SECURITY ====================
-
-
-
 SECRET_KEY = os.getenv("SECRET_KEY", "TEST-2383745520285943-041408-2e7ffbcedbc51d6b5d19a96d2e65d2ca-3334965683")
-
 ALGORITHM = "HS256"
-
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
-
-
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-
-
 class Token(BaseModel):
-
     access_token: str
-
     token_type: str
-
     user: dict
-
-
-
 class TokenData(BaseModel):
-
     email: str = "teste@teste.com"
-
-
-
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-
     return pwd_context.verify(plain_password, hashed_password)
 
-
-
 def get_password_hash(password: str) -> str:
-
     return pwd_context.hash(password)
 
-
-
 def create_access_token(data: dict, expires_delta: timedelta = None):
-
     to_encode = data.copy()
-
     if expires_delta:
-
         expire = datetime.utcnow() + expires_delta
-
     else:
-
         expire = datetime.utcnow() + timedelta(minutes=15)
-
     to_encode.update({"exp": expire})
-
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-
     return encoded_jwt
 
-
-
 def get_db():
-
     db = SessionLocal()
-
     try:
-
         yield db
-
     finally:
-
         db.close()
 
-
-
 async def get_current_user(token: str = None, db: Session = Depends(get_db)):
-
     if not token:
-
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token ausente")
-
     try:
 
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -645,13 +467,10 @@ async def login(user_data: UserLogin, db: Session = Depends(get_db)):
         "token_type": "bearer",
 
         "user": {
-
             "id": user.id,
-
             "email": user.email,
-
-            "name": user.name
-
+            "name": user.name,
+            "role": user.role
         }
 
     }
@@ -1041,7 +860,63 @@ async def mercado_pago_webhook(data: dict, db: Session = Depends(get_db)):
 
         raise HTTPException(status_code=500, detail="Erro ao processar webhook")
 
+# =============================================================
+#  COLE ESSE BLOCO INTEIRO NO FINAL DO SEU main.py
+#  (antes da linha: if __name__ == "__main__":)
+# =============================================================
 
+# ---------- helper: verifica se o usuário é admin ------------
+def get_admin_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        email = payload.get("sub")
+        if not email:
+            raise HTTPException(status_code=401, detail="Token inválido")
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Token inválido")
+
+    user = db.query(UserDB).filter(UserDB.email == email).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="Usuário não encontrado")
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Acesso restrito a administradores")
+    return user
+
+
+# ---------- GET /admin/dashboard -----------------------------
+@app.get("/admin/dashboard")
+def admin_dashboard(admin=Depends(get_admin_user), db: Session = Depends(get_db)):
+    rows = db.execute(text("SELECT * FROM vw_admin_dashboard")).fetchall()
+    return [dict(r._mapping) for r in rows]
+
+
+# ---------- GET /admin/orders --------------------------------
+@app.get("/admin/orders")
+def admin_orders(admin=Depends(get_admin_user), db: Session = Depends(get_db)):
+    rows = db.execute(text("SELECT * FROM vw_admin_orders")).fetchall()
+    return [dict(r._mapping) for r in rows]
+
+
+# ---------- GET /admin/invoices ------------------------------
+@app.get("/admin/invoices")
+def admin_invoices(admin=Depends(get_admin_user), db: Session = Depends(get_db)):
+    rows = db.execute(text("SELECT * FROM vw_admin_invoices")).fetchall()
+    return [dict(r._mapping) for r in rows]
+
+
+# ---------- GET /admin/clients -------------------------------
+@app.get("/admin/clients")
+def admin_clients(admin=Depends(get_admin_user), db: Session = Depends(get_db)):
+    users = db.query(UserDB).filter(UserDB.role == "cliente").order_by(UserDB.created_at.desc()).all()
+    return [
+        {
+            "id": u.id,
+            "name": u.name,
+            "email": u.email,
+            "created_at": str(u.created_at),
+        }
+        for u in users
+    ]
 
 if __name__ == "__main__":
 
